@@ -13,6 +13,12 @@ export default defineConfig({
   build: {
     target: 'esnext',
     minify: !process.env.TAURI_DEBUG ? 'esbuild' : false,
-    sourcemap: !!process.env.TAURI_DEBUG
+    sourcemap: !!process.env.TAURI_DEBUG,
+    rollupOptions: {
+      input: {
+        main: './index.html',
+        checklists: './checklists.html',
+      },
+    },
   }
 });

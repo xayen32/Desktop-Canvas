@@ -1,6 +1,6 @@
 [package]
 name = "desktop-canvas"
-version = "0.1.0"
+version = "1.0.0"
 description = "Desktop Canvas - A Dual-Personality Windows Desktop Application"
 authors = ["Desktop Canvas Team"]
 edition = "2021"
@@ -13,11 +13,12 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = ["tray-icon", "devtools"] }
+tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-opener = "2"
+tauri-plugin-single-instance = "2"
+tauri-plugin-global-shortcut = "2"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-thiserror = "2.0"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 tracing-appender = "0.2"
@@ -35,8 +36,16 @@ features = [
     "Win32_System_ProcessStatus",
     "Win32_System_Registry",
     "Win32_UI_Shell",
+    "Win32_UI_Accessibility",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_HiDpi",
     "Win32_System_StationsAndDesktops",
     "Win32_Security",
 ]
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

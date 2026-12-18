@@ -36,6 +36,8 @@ pub struct OverlayConfig {
     pub kind: String, // "grid" | "dots" | "none"
     pub spacing: f64,
     pub opacity: f64,
+    #[serde(default)]
+    pub snap_to_grid: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -75,9 +77,85 @@ impl Default for BackdropSchema {
                 kind: "none".into(),
                 spacing: 32.0,
                 opacity: 0.15,
+                snap_to_grid: false,
             }),
         }
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct OriginalWallpaper {
+    pub path: String,
+    pub style: String,
+    pub tile: String,
+}
+
+fn default_hotkey() -> String {
+    "F8".into()
+}
+
+fn default_hotkey_secondary() -> Option<String> {
+    Some("Ctrl+Alt+D".into())
+}
+
+fn default_eraser_width() -> f64 {
+    24.0
+}
+
+fn default_eraser_mode() -> String {
+    "partial".into()
+}
+
+fn default_last_tool() -> String {
+    "pen".into()
+}
+
+fn default_last_shape() -> String {
+    "arrow".into()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PenPreferences {
+    pub color: String,
+    pub width: f64,
+    pub opacity: f64,
+}
+
+impl Default for PenPreferences {
+    fn default() -> Self {
+        Self {
+            color: "#F5F5F7".into(),
+            width: 4.0,
+            opacity: 1.0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct HighlighterPreferences {
+    pub color: String,
+    pub width: f64,
+    pub opacity: f64,
+}
+
+impl Default for HighlighterPreferences {
+    fn default() -> Self {
+        Self {
+            color: "#FFE600".into(),
+            width: 24.0,
+            opacity: 0.4,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct HudPosition {
+    pub x: f64,
+    pub y: f64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -88,8 +166,29 @@ pub struct SettingsSchema {
     pub geometry_mode: String, // "continuous" | "per-monitor"
     pub backdrop: BackdropSchema,
     pub autostart: bool,
+    #[serde(default = "default_hotkey")]
     pub hotkey: String,
+    #[serde(default = "default_hotkey_secondary")]
+    pub hotkey_secondary: Option<String>,
     pub first_run_completed: bool,
+    #[serde(default)]
+    pub original_wallpaper: Option<OriginalWallpaper>,
+    #[serde(default)]
+    pub pen: PenPreferences,
+    #[serde(default)]
+    pub highlighter: HighlighterPreferences,
+    #[serde(default = "default_eraser_width")]
+    pub eraser_width: f64,
+    #[serde(default = "default_eraser_mode")]
+    pub eraser_mode: String, // "partial" | "stroke"
+    #[serde(default = "default_last_shape")]
+    pub last_shape: String, // "line" | "arrow" | "rect" | "ellipse"
+    #[serde(default)]
+    pub palm_rejection: bool,
+    #[serde(default)]
+    pub hud_position: Option<HudPosition>,
+    #[serde(default = "default_last_tool")]
+    pub last_tool: String,
 }
 
 impl Default for SettingsSchema {
@@ -100,8 +199,18 @@ impl Default for SettingsSchema {
             geometry_mode: "continuous".into(),
             backdrop: BackdropSchema::default(),
             autostart: false,
-            hotkey: "Ctrl+Alt+D".into(),
+            hotkey: "F8".into(),
+            hotkey_secondary: Some("Ctrl+Alt+D".into()),
             first_run_completed: false,
+            original_wallpaper: None,
+            pen: PenPreferences::default(),
+            highlighter: HighlighterPreferences::default(),
+            eraser_width: 24.0,
+            eraser_mode: "partial".into(),
+            last_shape: "arrow".into(),
+            palm_rejection: false,
+            hud_position: None,
+            last_tool: "pen".into(),
         }
     }
 }
@@ -114,7 +223,17 @@ pub struct SettingsPatch {
     pub backdrop: Option<BackdropSchema>,
     pub autostart: Option<bool>,
     pub hotkey: Option<String>,
+    pub hotkey_secondary: Option<String>,
     pub first_run_completed: Option<bool>,
+    pub original_wallpaper: Option<Option<OriginalWallpaper>>,
+    pub pen: Option<PenPreferences>,
+    pub highlighter: Option<HighlighterPreferences>,
+    pub eraser_width: Option<f64>,
+    pub eraser_mode: Option<String>,
+    pub last_shape: Option<String>,
+    pub palm_rejection: Option<bool>,
+    pub hud_position: Option<Option<HudPosition>>,
+    pub last_tool: Option<String>,
 }
 
 impl SettingsSchema {
@@ -132,10 +251,54 @@ impl SettingsSchema {
             self.autostart = a;
         }
         if let Some(h) = patch.hotkey {
-            self.hotkey = h;
+            let trimmed = h.trim();
+            if !trimmed.is_empty() {
+                self.hotkey = trimmed.to_string();
+            }
+        }
+        if let Some(h2) = patch.hotkey_secondary {
+            let trimmed = h2.trim();
+            self.hotkey_secondary = if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_string())
+            };
         }
         if let Some(f) = patch.first_run_completed {
             self.first_run_completed = f;
+        }
+        if let Some(ow) = patch.original_wallpaper {
+            self.original_wallpaper = ow;
+        }
+        if let Some(p) = patch.pen {
+            self.pen = p;
+        }
+        if let Some(hl) = patch.highlighter {
+            self.highlighter = hl;
+        }
+        if let Some(ew) = patch.eraser_width {
+            if ew.is_finite() {
+                self.eraser_width = ew.clamp(1.0, 64.0);
+            }
+        }
+        if let Some(em) = patch.eraser_mode {
+            if em == "partial" || em == "stroke" {
+                self.eraser_mode = em;
+            }
+        }
+        if let Some(ls) = patch.last_shape {
+            if matches!(ls.as_str(), "line" | "arrow" | "rect" | "ellipse") {
+                self.last_shape = ls;
+            }
+        }
+        if let Some(pr) = patch.palm_rejection {
+            self.palm_rejection = pr;
+        }
+        if let Some(hp) = patch.hud_position {
+            self.hud_position = hp;
+        }
+        if let Some(lt) = patch.last_tool {
+            self.last_tool = lt;
         }
     }
 }
@@ -187,7 +350,9 @@ fn default_pressure() -> f64 {
 #[serde(rename_all = "camelCase")]
 pub struct StrokeElementSchema {
     pub id: String,
-    pub tool: String, // "pen" | "highlighter" | "eraser"
+    pub tool: String, // "pen" | "highlighter" | "eraser" | "shape"
+    #[serde(default)]
+    pub shape: Option<String>, // "line" | "arrow" | "rect" | "ellipse"
     pub points: Vec<StrokePointSchema>,
     pub color: String,
     pub width: f64,
@@ -262,9 +427,28 @@ pub struct DimensionsSchema {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+pub struct ChecklistItemSchema {
+    pub id: String,
+    pub text: String,
+    #[serde(default)]
+    pub checked: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct TextNoteSchema {
     pub id: String,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub mode: Option<String>, // "text" | "checklist"
     pub content: String,
+    #[serde(default)]
+    pub checklist: Vec<ChecklistItemSchema>,
+    #[serde(default)]
+    pub collapsed: bool,
+    #[serde(default)]
+    pub pinned: bool,
     pub typography: TypographySchema,
     pub sticky_style: Option<StickyStyleSchema>,
     pub dimensions: DimensionsSchema,
@@ -299,5 +483,71 @@ impl Default for CanvasStateSchema {
             backdrop: BackdropSchema::default(),
             elements: Vec::new(),
         }
+    }
+}
+
+fn sanitize_f64(val: f64, fallback: f64) -> f64 {
+    if val.is_finite() {
+        val
+    } else {
+        fallback
+    }
+}
+
+impl CanvasStateSchema {
+    /// Ensures all numeric geometry values are finite and within safe rendering bounds.
+    pub fn sanitize(&mut self) {
+        self.viewport.zoom = sanitize_f64(self.viewport.zoom, 1.0).clamp(0.1, 8.0);
+        self.viewport.pan_x = sanitize_f64(self.viewport.pan_x, 0.0);
+        self.viewport.pan_y = sanitize_f64(self.viewport.pan_y, 0.0);
+        self.viewport.virtual_bounds.width = self.viewport.virtual_bounds.width.max(1);
+        self.viewport.virtual_bounds.height = self.viewport.virtual_bounds.height.max(1);
+
+        let mut sanitized = Vec::with_capacity(self.elements.len());
+        for mut el in std::mem::take(&mut self.elements) {
+            match &mut el {
+                CanvasElement::Stroke(s) => {
+                    s.width = sanitize_f64(s.width, 4.0).clamp(1.0, 64.0);
+                    s.opacity = sanitize_f64(s.opacity, 1.0).clamp(0.05, 1.0);
+                    if let Some(ref shape) = s.shape {
+                        if !matches!(shape.as_str(), "line" | "arrow" | "rect" | "ellipse") {
+                            s.shape = None;
+                        }
+                    }
+                    s.points.retain(|p| p.x.is_finite() && p.y.is_finite());
+                    for p in &mut s.points {
+                        p.pressure = sanitize_f64(p.pressure, 0.5).clamp(0.0, 1.0);
+                    }
+                    if !s.points.is_empty() {
+                        sanitized.push(el);
+                    }
+                }
+                CanvasElement::Image(img) => {
+                    img.transform.x = sanitize_f64(img.transform.x, 0.0);
+                    img.transform.y = sanitize_f64(img.transform.y, 0.0);
+                    img.transform.width = sanitize_f64(img.transform.width, 100.0).max(1.0);
+                    img.transform.height = sanitize_f64(img.transform.height, 100.0).max(1.0);
+                    img.transform.rotation = sanitize_f64(img.transform.rotation, 0.0);
+                    sanitized.push(el);
+                }
+                CanvasElement::TextNote(note) => {
+                    note.dimensions.x = sanitize_f64(note.dimensions.x, 100.0);
+                    note.dimensions.y = sanitize_f64(note.dimensions.y, 100.0);
+                    note.dimensions.width = sanitize_f64(note.dimensions.width, 240.0).max(80.0);
+                    note.dimensions.height = sanitize_f64(note.dimensions.height, 180.0).max(60.0);
+                    note.typography.font_size = sanitize_f64(note.typography.font_size, 16.0).clamp(8.0, 128.0);
+                    if let Some(ref m) = note.mode {
+                        if m != "text" && m != "checklist" {
+                            note.mode = Some("text".into());
+                        }
+                    }
+                    if let Some(ref mut style) = note.sticky_style {
+                        style.corner_radius = sanitize_f64(style.corner_radius, 10.0).clamp(0.0, 32.0);
+                    }
+                    sanitized.push(el);
+                }
+            }
+        }
+        self.elements = sanitized;
     }
 }

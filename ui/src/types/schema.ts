@@ -24,6 +24,7 @@ export interface OverlayConfig {
   kind: 'grid' | 'dots' | 'none';
   spacing: number;
   opacity: number;
+  snapToGrid?: boolean;
 }
 
 export interface BackdropSchema {
@@ -34,6 +35,40 @@ export interface BackdropSchema {
   overlay?: OverlayConfig;
 }
 
+export interface OriginalWallpaper {
+  path: string;
+  style: string;
+  tile: string;
+}
+
+export interface PenPreferences {
+  color: string;
+  width: number;
+  opacity: number;
+}
+
+export interface HighlighterPreferences {
+  color: string;
+  width: number;
+  opacity: number;
+}
+
+export interface HudPosition {
+  x: number;
+  y: number;
+}
+
+export type ToolType = 'select' | 'pen' | 'highlighter' | 'shape' | 'eraser';
+export type ShapeKind = 'line' | 'arrow' | 'rect' | 'ellipse';
+export type EraserMode = 'partial' | 'stroke';
+
+export interface BrushSettings {
+  tool: ToolType;
+  color: string;
+  width: number;
+  opacity: number;
+}
+
 export interface SettingsSchema {
   schemaVersion: number;
   theme: 'dark' | 'light' | 'auto';
@@ -41,7 +76,17 @@ export interface SettingsSchema {
   backdrop: BackdropSchema;
   autostart: boolean;
   hotkey: string;
+  hotkeySecondary?: string | null;
   firstRunCompleted: boolean;
+  originalWallpaper?: OriginalWallpaper | null;
+  pen: PenPreferences;
+  highlighter: HighlighterPreferences;
+  eraserWidth: number;
+  eraserMode?: EraserMode;
+  lastShape?: ShapeKind;
+  palmRejection?: boolean;
+  hudPosition?: HudPosition | null;
+  lastTool: ToolType;
 }
 
 export interface SettingsPatch {
@@ -50,7 +95,17 @@ export interface SettingsPatch {
   backdrop?: BackdropSchema;
   autostart?: boolean;
   hotkey?: string;
+  hotkeySecondary?: string | null;
   firstRunCompleted?: boolean;
+  originalWallpaper?: OriginalWallpaper | null;
+  pen?: PenPreferences;
+  highlighter?: HighlighterPreferences;
+  eraserWidth?: number;
+  eraserMode?: EraserMode;
+  lastShape?: ShapeKind;
+  palmRejection?: boolean;
+  hudPosition?: HudPosition | null;
+  lastTool?: ToolType;
 }
 
 export interface MonitorInfo {
@@ -90,7 +145,8 @@ export interface StrokePoint {
 export interface StrokeElement {
   id: string;
   type: 'stroke';
-  tool: 'pen' | 'highlighter' | 'eraser';
+  tool: 'pen' | 'highlighter' | 'eraser' | 'shape';
+  shape?: ShapeKind | null;
   points: StrokePoint[];
   color: string;
   width: number;
@@ -124,10 +180,21 @@ export interface StickyStyle {
   cornerRadius: number;
 }
 
+export interface ChecklistItem {
+  id: string;
+  text: string;
+  checked: boolean;
+}
+
 export interface TextNoteElement {
   id: string;
   type: 'textNote';
+  title?: string;
+  mode?: 'text' | 'checklist';
   content: string;
+  checklist?: ChecklistItem[];
+  collapsed?: boolean;
+  pinned?: boolean;
   typography: TypographyConfig;
   stickyStyle: StickyStyle | null;
   dimensions: {

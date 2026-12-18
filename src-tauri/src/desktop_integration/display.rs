@@ -95,7 +95,7 @@ pub fn get_display_topology() -> DisplayTopology {
         )
     };
 
-    let virtual_bounds = super::reparent::get_virtual_screen_bounds();
+    let virtual_bounds = get_virtual_screen_bounds();
 
     DisplayTopology {
         virtual_x: virtual_bounds.x,
@@ -103,5 +103,42 @@ pub fn get_display_topology() -> DisplayTopology {
         virtual_width: virtual_bounds.width,
         virtual_height: virtual_bounds.height,
         monitors,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VirtualScreenRect {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+pub fn get_virtual_screen_bounds() -> VirtualScreenRect {
+    #[cfg(windows)]
+    unsafe {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
+            SM_YVIRTUALSCREEN,
+        };
+        let x = GetSystemMetrics(SM_XVIRTUALSCREEN);
+        let y = GetSystemMetrics(SM_YVIRTUALSCREEN);
+        let width = GetSystemMetrics(SM_CXVIRTUALSCREEN);
+        let height = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+        VirtualScreenRect {
+            x,
+            y,
+            width: if width > 0 { width } else { 1920 },
+            height: if height > 0 { height } else { 1080 },
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        VirtualScreenRect {
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1080,
+        }
     }
 }

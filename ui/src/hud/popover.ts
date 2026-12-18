@@ -1,6 +1,7 @@
 export interface PopoverOptions {
   anchorEl: HTMLElement;
   content: HTMLElement;
+  ariaLabel?: string;
   onClose?: () => void;
 }
 
@@ -8,8 +9,11 @@ export class Popover {
   private element: HTMLElement;
   private anchorEl: HTMLElement;
   private onClose?: () => void;
-  private handleDocumentClick: (e: MouseEvent) => void;
+  private handleDocumentPointerDown: (e: PointerEvent) => void;
   private handleKeyDown: (e: KeyboardEvent) => void;
+  private handleResize: () => void;
+  private closed: boolean = false;
+  private mountTimer: number | null = null;
 
   constructor(options: PopoverOptions) {
     this.anchorEl = options.anchorEl;
@@ -17,10 +21,15 @@ export class Popover {
 
     this.element = document.createElement('div');
     this.element.className = 'hud-popover';
+    this.element.setAttribute('role', 'dialog');
+    if (options.ariaLabel) {
+      this.element.setAttribute('aria-label', options.ariaLabel);
+    }
     this.element.appendChild(options.content);
 
-    this.handleDocumentClick = (e: MouseEvent) => {
-      const target = e.target as Node;
+    this.handleDocumentPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (!target) return;
       if (!this.element.contains(target) && !this.anchorEl.contains(target)) {
         this.close();
       }
@@ -28,38 +37,56 @@ export class Popover {
 
     this.handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
         this.close();
       }
     };
 
+    this.handleResize = () => {
+      this.reposition();
+    };
+
     this.mount();
+  }
+
+  public getContentElement(): HTMLElement {
+    return this.element;
   }
 
   private mount(): void {
     document.body.appendChild(this.element);
     this.reposition();
 
-    setTimeout(() => {
-      document.addEventListener('pointerdown', this.handleDocumentClick);
-      document.addEventListener('keydown', this.handleKeyDown);
+    this.mountTimer = window.setTimeout(() => {
+      this.mountTimer = null;
+      if (this.closed) return;
+      document.addEventListener('pointerdown', this.handleDocumentPointerDown, true);
+      document.addEventListener('keydown', this.handleKeyDown, true);
+      window.addEventListener('resize', this.handleResize);
     }, 10);
   }
 
   public reposition(): void {
+    if (this.closed) return;
     const anchorRect = this.anchorEl.getBoundingClientRect();
     const popoverRect = this.element.getBoundingClientRect();
     const margin = 8;
+    const pad = 12;
 
     let top = anchorRect.bottom + margin;
     let left = anchorRect.left + anchorRect.width / 2 - popoverRect.width / 2;
 
-    if (left < 16) left = 16;
-    if (left + popoverRect.width > window.innerWidth - 16) {
-      left = window.innerWidth - popoverRect.width - 16;
-    }
+    const maxLeft = Math.max(pad, window.innerWidth - popoverRect.width - pad);
+    left = Math.max(pad, Math.min(maxLeft, left));
 
-    if (top + popoverRect.height > window.innerHeight - 16) {
-      top = anchorRect.top - popoverRect.height - margin;
+    if (top + popoverRect.height > window.innerHeight - pad) {
+      const flippedTop = anchorRect.top - popoverRect.height - margin;
+      if (flippedTop >= pad) {
+        top = flippedTop;
+      } else {
+        top = Math.max(pad, window.innerHeight - popoverRect.height - pad);
+      }
     }
 
     this.element.style.top = `${Math.round(top)}px`;
@@ -67,8 +94,15 @@ export class Popover {
   }
 
   public close(): void {
-    document.removeEventListener('pointerdown', this.handleDocumentClick);
-    document.removeEventListener('keydown', this.handleKeyDown);
+    if (this.closed) return;
+    this.closed = true;
+    if (this.mountTimer !== null) {
+      clearTimeout(this.mountTimer);
+      this.mountTimer = null;
+    }
+    document.removeEventListener('pointerdown', this.handleDocumentPointerDown, true);
+    document.removeEventListener('keydown', this.handleKeyDown, true);
+    window.removeEventListener('resize', this.handleResize);
     if (this.element.parentElement) {
       this.element.parentElement.removeChild(this.element);
     }

@@ -1,4 +1,4 @@
-import { importImage } from '../ipc-client';
+import { importImage, loadAssetImage } from '../ipc-client';
 import { ImageElement } from '../types/schema';
 import { generateUUID } from './stroke';
 import { TransformGizmo } from './transform-gizmo';
@@ -7,6 +7,7 @@ export interface MediaManagerOptions {
   container: HTMLElement;
   gizmo: TransformGizmo;
   onChange?: (images: ImageElement[]) => void;
+  onBeforeChange?: () => void;
 }
 
 export class MediaManager {
@@ -17,14 +18,17 @@ export class MediaManager {
   private ctxAbove: CanvasRenderingContext2D;
   private gizmo: TransformGizmo;
   private images: ImageElement[] = [];
+  private bitmaps: Map<string, HTMLImageElement> = new Map();
   private selectedImageId: string | null = null;
   private onChange?: (images: ImageElement[]) => void;
+  private onBeforeChange?: () => void;
   private enabled: boolean = false;
 
   constructor(options: MediaManagerOptions) {
     this.container = options.container;
     this.gizmo = options.gizmo;
     this.onChange = options.onChange;
+    this.onBeforeChange = options.onBeforeChange;
 
     this.canvas = document.createElement('canvas');
     this.canvas.id = 'mediaCanvas';
@@ -49,6 +53,10 @@ export class MediaManager {
     this.bindEvents();
   }
 
+  public setOnBeforeChange(fn?: () => void): void {
+    this.onBeforeChange = fn;
+  }
+
   public setEnabled(enabled: boolean): void {
     this.enabled = enabled;
     if (!enabled) {
@@ -57,6 +65,7 @@ export class MediaManager {
   }
 
   public resize(width: number, height: number): void {
+    if (width <= 0 || height <= 0) return;
     const dpr = window.devicePixelRatio || 1;
     this.canvas.width = Math.floor(width * dpr);
     this.canvas.height = Math.floor(height * dpr);
@@ -73,18 +82,53 @@ export class MediaManager {
     this.renderAll();
   }
 
+  public getBitmap(id: string): HTMLImageElement | undefined {
+    return this.bitmaps.get(id);
+  }
+
   public getImages(): ImageElement[] {
-    return [...this.images];
+    return this.images.map((img) => ({
+      id: img.id,
+      type: 'image',
+      assetHash: img.assetHash,
+      localFilePath: img.localFilePath,
+      transform: { ...img.transform },
+      zIndex: img.zIndex,
+      pinned: img.pinned,
+      aboveInk: img.aboveInk,
+    }));
   }
 
   public setImages(images: ImageElement[]): void {
-    this.images = [...images];
+    this.images = images.map((img) => ({
+      id: img.id,
+      type: 'image',
+      assetHash: img.assetHash,
+      localFilePath: img.localFilePath,
+      transform: { ...img.transform },
+      zIndex: img.zIndex,
+      pinned: img.pinned,
+      aboveInk: img.aboveInk,
+    }));
+    const validIds = new Set(this.images.map((i) => i.id));
+    for (const key of this.bitmaps.keys()) {
+      if (!validIds.has(key)) {
+        this.bitmaps.delete(key);
+      }
+    }
+    if (this.selectedImageId && !validIds.has(this.selectedImageId)) {
+      this.deselect();
+    }
     for (const img of this.images) {
-      if (!img.imgElement && img.src) {
-        const imageEl = new Image();
-        imageEl.src = img.src;
-        imageEl.onload = () => this.renderAll();
-        img.imgElement = imageEl;
+      if (!this.bitmaps.has(img.id) && img.assetHash) {
+        loadAssetImage(img.assetHash)
+          .then((imgEl) => {
+            this.bitmaps.set(img.id, imgEl);
+            this.renderAll();
+          })
+          .catch((err) => {
+            console.warn(`Failed to load asset image for ${img.id}:`, err);
+          });
       }
     }
     this.renderAll();
@@ -96,9 +140,10 @@ export class MediaManager {
       const res = await importImage(base64Data, file.type || 'image/png');
 
       const imgEl = new Image();
-      imgEl.src = base64Data;
-      await new Promise((resolve) => {
-        imgEl.onload = resolve;
+      await new Promise<void>((resolve, reject) => {
+        imgEl.onload = () => resolve();
+        imgEl.onerror = (err) => reject(err);
+        imgEl.src = base64Data;
       });
 
       const maxDim = 400;
@@ -113,13 +158,12 @@ export class MediaManager {
       const posX = x !== undefined ? x - w / 2 : window.innerWidth / 2 - w / 2;
       const posY = y !== undefined ? y - h / 2 : window.innerHeight / 2 - h / 2;
 
+      const newId = generateUUID();
       const newImage: ImageElement = {
-        id: generateUUID(),
+        id: newId,
         type: 'image',
         assetHash: res.assetHash,
         localFilePath: res.localFilePath,
-        src: base64Data,
-        imgElement: imgEl,
         transform: {
           x: Math.max(20, Math.round(posX)),
           y: Math.max(20, Math.round(posY)),
@@ -131,6 +175,8 @@ export class MediaManager {
         pinned: false,
       };
 
+      this.onBeforeChange?.();
+      this.bitmaps.set(newId, imgEl);
       this.images.push(newImage);
       this.renderAll();
       this.selectImage(newImage.id);
@@ -149,6 +195,9 @@ export class MediaManager {
       this.gizmo.attach(
         img.transform,
         {
+          onTransformStart: () => {
+            this.onBeforeChange?.();
+          },
           onTransformChange: (t) => {
             img.transform = { ...t };
             this.renderAll();
@@ -158,6 +207,9 @@ export class MediaManager {
           },
           onDelete: () => {
             this.deleteSelected();
+          },
+          onDuplicate: () => {
+            this.pasteImage(img, { x: 24, y: 24 });
           },
           onBringForward: () => {
             this.bringForward(id);
@@ -171,11 +223,24 @@ export class MediaManager {
     }
   }
 
+  private normalizeLayerZIndices(): void {
+    let belowIdx = 1;
+    let aboveIdx = 1000;
+    for (const img of this.images) {
+      if (img.aboveInk) {
+        img.zIndex = aboveIdx++;
+      } else {
+        img.zIndex = belowIdx++;
+      }
+    }
+  }
+
   public bringForward(id?: string): void {
     const targetId = id || this.selectedImageId;
     if (!targetId) return;
     const img = this.images.find((i) => i.id === targetId);
     if (!img) return;
+    this.onBeforeChange?.();
 
     if (!img.aboveInk) {
       const below = this.images.filter((i) => !i.aboveInk);
@@ -211,6 +276,7 @@ export class MediaManager {
       }
     }
 
+    this.normalizeLayerZIndices();
     this.gizmo.setLayerState(!!img.aboveInk);
     this.renderAll();
     this.notify();
@@ -221,6 +287,7 @@ export class MediaManager {
     if (!targetId) return;
     const img = this.images.find((i) => i.id === targetId);
     if (!img) return;
+    this.onBeforeChange?.();
 
     if (img.aboveInk) {
       const above = this.images.filter((i) => i.aboveInk);
@@ -256,9 +323,76 @@ export class MediaManager {
       }
     }
 
+    this.normalizeLayerZIndices();
     this.gizmo.setLayerState(!!img.aboveInk);
     this.renderAll();
     this.notify();
+  }
+
+  public cloneSelectedImage(): ImageElement | null {
+    if (!this.selectedImageId) return null;
+    const img = this.images.find((i) => i.id === this.selectedImageId);
+    if (!img) return null;
+    return {
+      id: img.id,
+      type: 'image',
+      assetHash: img.assetHash,
+      localFilePath: img.localFilePath,
+      transform: { ...img.transform },
+      zIndex: img.zIndex,
+      pinned: img.pinned,
+      aboveInk: img.aboveInk,
+    };
+  }
+
+  public pasteImage(imgToPaste: ImageElement, offset: { x: number; y: number } = { x: 24, y: 24 }): ImageElement {
+    this.onBeforeChange?.();
+    const copy: ImageElement = {
+      id: generateUUID(),
+      type: 'image',
+      assetHash: imgToPaste.assetHash,
+      localFilePath: imgToPaste.localFilePath,
+      transform: {
+        ...imgToPaste.transform,
+        x: Math.round(imgToPaste.transform.x + offset.x),
+        y: Math.round(imgToPaste.transform.y + offset.y),
+      },
+      zIndex: this.images.length + 1,
+      pinned: false,
+      aboveInk: imgToPaste.aboveInk,
+    };
+
+    const existingBitmap = this.bitmaps.get(imgToPaste.id);
+    if (existingBitmap) {
+      this.bitmaps.set(copy.id, existingBitmap);
+    } else if (copy.assetHash) {
+      loadAssetImage(copy.assetHash)
+        .then((imgEl) => {
+          this.bitmaps.set(copy.id, imgEl);
+          this.renderAll();
+        })
+        .catch(() => {});
+    }
+
+    this.images.push(copy);
+    this.normalizeLayerZIndices();
+    this.renderAll();
+    this.selectImage(copy.id);
+    this.notify();
+    return copy;
+  }
+
+  public moveSelectedImage(dx: number, dy: number): boolean {
+    if (!this.selectedImageId || (dx === 0 && dy === 0)) return false;
+    const img = this.images.find((i) => i.id === this.selectedImageId);
+    if (!img) return false;
+    this.onBeforeChange?.();
+    img.transform.x = Math.round(img.transform.x + dx);
+    img.transform.y = Math.round(img.transform.y + dy);
+    this.gizmo.updateTransform(img.transform);
+    this.renderAll();
+    this.notify();
+    return true;
   }
 
   public hasSelection(): boolean {
@@ -272,6 +406,8 @@ export class MediaManager {
 
   public deleteSelected(): void {
     if (!this.selectedImageId) return;
+    this.onBeforeChange?.();
+    this.bitmaps.delete(this.selectedImageId);
     this.images = this.images.filter((i) => i.id !== this.selectedImageId);
     this.deselect();
     this.renderAll();
@@ -279,27 +415,12 @@ export class MediaManager {
   }
 
   private bindEvents(): void {
-    window.addEventListener('paste', async (e: ClipboardEvent) => {
-      if (!this.enabled) return;
-      const items = e.clipboardData?.items;
-      if (!items) return;
-
-      for (let i = 0; i < items.length; i++) {
-        if (items[i].type.startsWith('image/')) {
-          const file = items[i].getAsFile();
-          if (file) {
-            e.preventDefault();
-            await this.importImageFile(file);
-            break;
-          }
-        }
-      }
-    });
-
     window.addEventListener('dragover', (e) => {
       if (!this.enabled) return;
       e.preventDefault();
-      e.dataTransfer!.dropEffect = 'copy';
+      if (e.dataTransfer) {
+        e.dataTransfer.dropEffect = 'copy';
+      }
     });
 
     window.addEventListener('drop', async (e) => {
@@ -343,29 +464,52 @@ export class MediaManager {
   }
 
   private isPointInImage(x: number, y: number, img: ImageElement): boolean {
-    const { transform } = img;
-    return (
-      x >= transform.x &&
-      x <= transform.x + transform.width &&
-      y >= transform.y &&
-      y <= transform.y + transform.height
-    );
+    const { x: ix, y: iy, width, height, rotation } = img.transform;
+    const cx = ix + width / 2;
+    const cy = iy + height / 2;
+    const dx = x - cx;
+    const dy = y - cy;
+    const rad = (-rotation * Math.PI) / 180;
+    const lx = dx * Math.cos(rad) - dy * Math.sin(rad);
+    const ly = dx * Math.sin(rad) + dy * Math.cos(rad);
+    return lx >= -width / 2 && lx <= width / 2 && ly >= -height / 2 && ly <= height / 2;
   }
 
   public hitTestBox(box: { left: number; top: number; right: number; bottom: number }): ImageElement[] {
     const matched: ImageElement[] = [];
     for (const img of this.images) {
-      const { transform } = img;
-      const imgLeft = transform.x;
-      const imgTop = transform.y;
-      const imgRight = transform.x + transform.width;
-      const imgBottom = transform.y + transform.height;
+      const { x, y, width, height, rotation } = img.transform;
+      const cx = x + width / 2;
+      const cy = y + height / 2;
+      const rad = (rotation * Math.PI) / 180;
+      const cos = Math.cos(rad);
+      const sin = Math.sin(rad);
+      const hw = width / 2;
+      const hh = height / 2;
+      const corners = [
+        [-hw, -hh],
+        [hw, -hh],
+        [hw, hh],
+        [-hw, hh],
+      ];
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (const [px, py] of corners) {
+        const wx = cx + px * cos - py * sin;
+        const wy = cy + px * sin + py * cos;
+        if (wx < minX) minX = wx;
+        if (wy < minY) minY = wy;
+        if (wx > maxX) maxX = wx;
+        if (wy > maxY) maxY = wy;
+      }
 
       const overlap = !(
-        imgRight < box.left ||
-        imgLeft > box.right ||
-        imgBottom < box.top ||
-        imgTop > box.bottom
+        maxX < box.left ||
+        minX > box.right ||
+        maxY < box.top ||
+        minY > box.bottom
       );
       if (overlap) {
         matched.push(img);
@@ -394,7 +538,8 @@ export class MediaManager {
     }
 
     for (const img of this.images) {
-      if (!img.imgElement || !img.imgElement.complete) continue;
+      const bitmap = this.bitmaps.get(img.id);
+      if (!bitmap || !bitmap.complete) continue;
       const { x, y, width: w, height: h, rotation } = img.transform;
 
       const targetCtx = img.aboveInk && this.ctxAbove ? this.ctxAbove : this.ctx;
@@ -405,7 +550,7 @@ export class MediaManager {
 
       targetCtx.translate(cx, cy);
       targetCtx.rotate((rotation * Math.PI) / 180);
-      targetCtx.drawImage(img.imgElement, -w / 2, -h / 2, w, h);
+      targetCtx.drawImage(bitmap, -w / 2, -h / 2, w, h);
       targetCtx.restore();
     }
   }

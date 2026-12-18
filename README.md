@@ -17,6 +17,16 @@
 
 ---
 
+## 📥 Download & Install
+
+Get the latest installer from the **[Releases](https://github.com/xayen32/Desktop-Canvas/releases)** page:
+
+1. Download **`Desktop-Canvas_1.0.0_x64-setup.exe`**.
+2. Run the installer. It installs per-user into your AppData without requiring administrator privileges or UAC prompts.
+3. *Note on Windows SmartScreen:* Because this open-source build is unsigned, Windows SmartScreen may show a prompt on first launch. Click **More info** → **Run anyway**.
+
+---
+
 ## What is Desktop Canvas?
 
 **Desktop Canvas** turns your computer screen into an instant scratchpad. Whenever you're watching online lectures, studying textbooks, or doing practice problems, you don't need to open bulky drawing apps or look away from your screen.
@@ -30,20 +40,23 @@ With one quick shortcut, you can draw over whatever you're working on. When you'
 - ✏️ **Smooth Pen & Highlighter**:
   - Draw natural math formulas, underline text, and sketch physics diagrams.
   - Supports digital stylus pens with automatic eraser tip detection.
-  - Remembers your favorite colors and thicknesses for pen and highlighter separately.
+  - Automatically remembers your favorite colors, widths, and toolbar position.
 - 📝 **Sticky Notes**:
-  - Double-click anywhere to drop a colorful sticky note.
+  - Triple-click anywhere (or use the toolbar button) to drop a colorful sticky note.
   - Great for formula reminders, daily study to-do lists, and lecture summaries.
   - Move, resize, and style them with multiple pastel colors.
 - 🖼️ **Paste Lecture Slides & Diagrams**:
   - Take a screenshot of a diagram or textbook problem and press `Ctrl + V` to paste it right onto your canvas.
   - Drag and drop images directly from your folders.
   - Move, scale, and rotate images with clean on-screen handles.
+- 📸 **Export as PNG**:
+  - Export your complete composite canvas snapshot directly to your `Pictures\Desktop Canvas\` folder with one click.
 - 🖥️ **Live Wallpaper Mode**:
-  - Hit `Ctrl + Alt + D` or `F8` to minimize the drawing tools and bake your notes into your desktop wallpaper.
+  - Hit `F8` or `Ctrl + Alt + D` to minimize the drawing tools and bake your notes into your desktop wallpaper.
   - Fully click-through: you can click all your regular desktop icons, open your browser, and write code while your notes stay visible in the background.
+  - Restoring your original Windows wallpaper is always one click away from the system tray menu.
 - 🎨 **Customizable Canvas Backgrounds**:
-  - Pick clean dark gradients, subtle dot grids, or your own favorite study wallpapers.
+  - Pick clean dark gradients, subtle dot grids, solid colors, or your own study wallpapers.
 
 ---
 
@@ -51,16 +64,17 @@ With one quick shortcut, you can draw over whatever you're working on. When you'
 
 | Shortcut | What It Does |
 | :--- | :--- |
-| **`Ctrl + Alt + D`** or **`F8`** | Toggle between Drawing Mode and Desktop Wallpaper Mode |
-| **Double Click Canvas** | Create a new Sticky Note where you clicked |
-| **`Ctrl + V`** | Paste an image or screenshot from your clipboard |
-| **`Ctrl + Z`** / **`Ctrl + Y`** | Undo / Redo your strokes |
+| **`F8`** (Default) | Primary global shortcut to toggle between Edit Mode and Wallpaper Mode |
+| **`Ctrl + Alt + D`** (Secondary) | Configurable secondary global shortcut to toggle modes |
+| **Triple Click Canvas** | Create a new Sticky Note where you clicked |
+| **`Ctrl + V`** | Paste an image or copied ink strokes from your clipboard |
+| **`Ctrl + Z`** / **`Ctrl + Y`** | Full scene Undo / Redo (drawings, images, and notes) |
 | **`Delete`** | Remove selected note, image, or ink stroke |
 | **`Escape`** | Deselect active tool / Exit back to desktop |
 
 ---
 
-## 🚀 How to Run It Locally
+## 🛠️ Build from Source
 
 ### Prerequisites
 - **Windows 10 or 11**
@@ -83,12 +97,8 @@ Or run in windowed test mode:
 npm run dev:windowed
 ```
 
-### 3. Build the Windows App
+### 3. Build the Windows Installer
 ```powershell
 npm run build
 ```
-The finished `.exe` and installer will be generated in `src-tauri/target/release/bundle/`.
-
-
-
-
+The finished NSIS installer will be generated in `src-tauri/target/release/bundle/nsis/`.

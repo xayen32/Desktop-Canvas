@@ -1,11 +1,13 @@
-import { convertFileSrc } from '@tauri-apps/api/core';
-import { BackdropSchema, ImageBackdropConfig } from '../types/schema';
+import { loadAssetImage } from '../ipc-client';
+import { BackdropSchema, DisplayTopology } from '../types/schema';
 
 export class BackdropRenderer {
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
   private backdrop: BackdropSchema;
   private loadedImage: HTMLImageElement | null = null;
+  private cachedImageIsLight: boolean | null = null;
+  private loadRequestToken: number = 0;
 
   constructor(canvas: HTMLCanvasElement, initialBackdrop: BackdropSchema) {
     this.canvas = canvas;
@@ -17,24 +19,8 @@ export class BackdropRenderer {
     this.backdrop = initialBackdrop;
 
     if (this.backdrop.type === 'image') {
-      const src = this.resolveImageSrc(this.backdrop.image);
-      if (src) {
-        this.loadImage(src);
-      }
+      this.setBackdrop(this.backdrop);
     }
-  }
-
-  private resolveImageSrc(imageConfig?: ImageBackdropConfig): string | null {
-    if (!imageConfig) return null;
-    if (imageConfig.dataUrl) return imageConfig.dataUrl;
-    if (imageConfig.localFilePath) {
-      try {
-        return convertFileSrc(imageConfig.localFilePath);
-      } catch {
-        return imageConfig.localFilePath;
-      }
-    }
-    return null;
   }
 
   public getBackdrop(): BackdropSchema {
@@ -47,15 +33,27 @@ export class BackdropRenderer {
 
   public setBackdrop(backdrop: BackdropSchema, onLoaded?: () => void): void {
     this.backdrop = backdrop;
-    if (this.backdrop.type === 'image') {
-      const src = this.resolveImageSrc(this.backdrop.image);
-      if (src) {
-        if (this.loadedImage && this.loadedImage.src === src && this.loadedImage.complete) {
-          this.render();
-          if (onLoaded) onLoaded();
-        } else {
-          this.loadImage(src, onLoaded);
-        }
+    this.cachedImageIsLight = null;
+    const token = ++this.loadRequestToken;
+    if (this.backdrop.type === 'image' && this.backdrop.image) {
+      if (this.backdrop.image.assetHash) {
+        loadAssetImage(this.backdrop.image.assetHash)
+          .then((img) => {
+            if (token !== this.loadRequestToken) return;
+            this.loadedImage = img;
+            this.cachedImageIsLight = this.sampleImageLuminance(img);
+            this.render();
+            if (onLoaded) onLoaded();
+          })
+          .catch((err) => {
+            if (token !== this.loadRequestToken) return;
+            console.warn('Failed to load canvas backdrop asset image:', err);
+            if (onLoaded) onLoaded();
+          });
+      } else if (this.backdrop.image.dataUrl) {
+        this.loadImage(this.backdrop.image.dataUrl, () => {
+          if (token === this.loadRequestToken && onLoaded) onLoaded();
+        }, token);
       } else {
         this.loadedImage = null;
         this.render();
@@ -68,22 +66,89 @@ export class BackdropRenderer {
     }
   }
 
-  public loadImage(src: string, onLoaded?: () => void): void {
+  public loadImage(src: string, onLoaded?: () => void, token?: number): void {
+    const activeToken = token ?? ++this.loadRequestToken;
     const img = new Image();
     img.crossOrigin = 'anonymous';
     img.onload = () => {
+      if (activeToken !== this.loadRequestToken) return;
       this.loadedImage = img;
+      this.cachedImageIsLight = this.sampleImageLuminance(img);
       this.render();
       if (onLoaded) onLoaded();
     };
     img.onerror = (err) => {
+      if (activeToken !== this.loadRequestToken) return;
       console.warn('Failed to load canvas backdrop image:', err);
       if (onLoaded) onLoaded();
     };
     img.src = src;
   }
 
+  private sampleImageLuminance(img: HTMLImageElement): boolean | null {
+    try {
+      const sample = document.createElement('canvas');
+      sample.width = 16;
+      sample.height = 16;
+      const sctx = sample.getContext('2d');
+      if (!sctx) return null;
+      sctx.drawImage(img, 0, 0, 16, 16);
+      const data = sctx.getImageData(0, 0, 16, 16).data;
+      let total = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        total += (0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]) / 255;
+      }
+      return total / (data.length / 4) > 0.56;
+    } catch {
+      return null;
+    }
+  }
+
+  private hexLuminance(hex: string): number | null {
+    if (!hex || !hex.startsWith('#')) return null;
+    const clean = hex.slice(1);
+    if (clean.length !== 6 && clean.length !== 3) return null;
+    const full =
+      clean.length === 3
+        ? clean[0] + clean[0] + clean[1] + clean[1] + clean[2] + clean[2]
+        : clean;
+    const r = parseInt(full.slice(0, 2), 16) / 255;
+    const g = parseInt(full.slice(2, 4), 16) / 255;
+    const b = parseInt(full.slice(4, 6), 16) / 255;
+    if (isNaN(r) || isNaN(g) || isNaN(b)) return null;
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  }
+
+  public isLightBackdrop(): boolean {
+    if (this.backdrop.type === 'image') {
+      return this.cachedImageIsLight ?? false;
+    }
+    if (this.backdrop.type === 'solid' && this.backdrop.solid?.color) {
+      const lum = this.hexLuminance(this.backdrop.solid.color);
+      return lum !== null && lum > 0.55;
+    }
+    if (this.backdrop.type === 'gradient' && this.backdrop.gradient?.stops?.length) {
+      const lums = this.backdrop.gradient.stops
+        .map((s) => this.hexLuminance(s.color))
+        .filter((v): v is number => v !== null);
+      if (lums.length > 0) {
+        const avg = lums.reduce((a, b) => a + b, 0) / lums.length;
+        return avg > 0.55;
+      }
+    }
+    return false;
+  }
+
+  public getSnapSpacing(): number {
+    const ov = this.backdrop.overlay;
+    if (ov && ov.kind !== 'none' && ov.snapToGrid) {
+      return Math.max(8, ov.spacing || 32);
+    }
+    return 0;
+  }
+
   public resize(width: number, height: number): void {
+    if (width <= 0 || height <= 0) return;
     const dpr = window.devicePixelRatio || 1;
     this.canvas.width = Math.floor(width * dpr);
     this.canvas.height = Math.floor(height * dpr);
@@ -100,7 +165,54 @@ export class BackdropRenderer {
     this.renderTo(this.ctx, width, height);
   }
 
-  public renderTo(targetCtx: CanvasRenderingContext2D, width: number, height: number): void {
+  private renderImageFit(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    img: HTMLImageElement,
+    fitMode: string
+  ): void {
+    if (fitMode === 'cover') {
+      const scale = Math.max(width / img.naturalWidth, height / img.naturalHeight);
+      const w = img.naturalWidth * scale;
+      const h = img.naturalHeight * scale;
+      const ix = x + (width - w) / 2;
+      const iy = y + (height - h) / 2;
+      ctx.drawImage(img, ix, iy, w, h);
+    } else if (fitMode === 'contain') {
+      const scale = Math.min(width / img.naturalWidth, height / img.naturalHeight);
+      const w = img.naturalWidth * scale;
+      const h = img.naturalHeight * scale;
+      const ix = x + (width - w) / 2;
+      const iy = y + (height - h) / 2;
+      ctx.fillStyle = '#000000';
+      ctx.fillRect(x, y, width, height);
+      ctx.drawImage(img, ix, iy, w, h);
+    } else if (fitMode === 'center') {
+      const ix = x + (width - img.naturalWidth) / 2;
+      const iy = y + (height - img.naturalHeight) / 2;
+      ctx.drawImage(img, ix, iy);
+    } else if (fitMode === 'tile') {
+      ctx.save();
+      ctx.translate(x, y);
+      const pattern = ctx.createPattern(img, 'repeat');
+      if (pattern) {
+        ctx.fillStyle = pattern;
+        ctx.fillRect(0, 0, width, height);
+      }
+      ctx.restore();
+    }
+  }
+
+  public renderTo(
+    targetCtx: CanvasRenderingContext2D,
+    width: number,
+    height: number,
+    topology?: DisplayTopology | null,
+    overlayScale: number = 1
+  ): void {
     targetCtx.clearRect(0, 0, width, height);
 
     if (this.backdrop.type === 'solid' && this.backdrop.solid) {
@@ -140,32 +252,23 @@ export class BackdropRenderer {
       const img = this.loadedImage;
       const fitMode = this.backdrop.image?.fitMode || 'cover';
 
-      if (fitMode === 'cover') {
-        const scale = Math.max(width / img.naturalWidth, height / img.naturalHeight);
-        const w = img.naturalWidth * scale;
-        const h = img.naturalHeight * scale;
-        const x = (width - w) / 2;
-        const y = (height - h) / 2;
-        targetCtx.drawImage(img, x, y, w, h);
-      } else if (fitMode === 'contain') {
-        const scale = Math.min(width / img.naturalWidth, height / img.naturalHeight);
-        const w = img.naturalWidth * scale;
-        const h = img.naturalHeight * scale;
-        const x = (width - w) / 2;
-        const y = (height - h) / 2;
+      if (topology && topology.monitors && topology.monitors.length > 1) {
         targetCtx.fillStyle = '#000000';
         targetCtx.fillRect(0, 0, width, height);
-        targetCtx.drawImage(img, x, y, w, h);
-      } else if (fitMode === 'center') {
-        const x = (width - img.naturalWidth) / 2;
-        const y = (height - img.naturalHeight) / 2;
-        targetCtx.drawImage(img, x, y);
-      } else if (fitMode === 'tile') {
-        const pattern = targetCtx.createPattern(img, 'repeat');
-        if (pattern) {
-          targetCtx.fillStyle = pattern;
-          targetCtx.fillRect(0, 0, width, height);
+        for (const mon of topology.monitors) {
+          const mx = mon.x - topology.virtualX;
+          const my = mon.y - topology.virtualY;
+          const mw = mon.width;
+          const mh = mon.height;
+          targetCtx.save();
+          targetCtx.beginPath();
+          targetCtx.rect(mx, my, mw, mh);
+          targetCtx.clip();
+          this.renderImageFit(targetCtx, mx, my, mw, mh, img, fitMode);
+          targetCtx.restore();
         }
+      } else {
+        this.renderImageFit(targetCtx, 0, 0, width, height, img, fitMode);
       }
     } else {
       targetCtx.fillStyle = '#1E1F22';
@@ -174,14 +277,17 @@ export class BackdropRenderer {
 
     if (this.backdrop.overlay && this.backdrop.overlay.kind !== 'none') {
       const { kind, spacing, opacity } = this.backdrop.overlay;
-      const step = Math.max(spacing, 8);
+      const scale = Math.max(0.5, overlayScale || 1);
+      const step = Math.max(spacing, 8) * scale;
+      const isLight = this.isLightBackdrop();
+      const overlayColor = isLight ? '#000000' : '#FFFFFF';
 
       targetCtx.save();
       targetCtx.globalAlpha = Math.min(Math.max(opacity, 0), 1);
 
       if (kind === 'grid') {
-        targetCtx.strokeStyle = '#FFFFFF';
-        targetCtx.lineWidth = 1;
+        targetCtx.strokeStyle = overlayColor;
+        targetCtx.lineWidth = Math.max(1, scale);
         targetCtx.beginPath();
 
         for (let x = 0; x <= width; x += step) {
@@ -194,11 +300,12 @@ export class BackdropRenderer {
         }
         targetCtx.stroke();
       } else if (kind === 'dots') {
-        targetCtx.fillStyle = '#FFFFFF';
+        targetCtx.fillStyle = overlayColor;
+        const dotR = 1.5 * scale;
         for (let x = step / 2; x < width; x += step) {
           for (let y = step / 2; y < height; y += step) {
             targetCtx.beginPath();
-            targetCtx.arc(x, y, 1.5, 0, Math.PI * 2);
+            targetCtx.arc(x, y, dotR, 0, Math.PI * 2);
             targetCtx.fill();
           }
         }
